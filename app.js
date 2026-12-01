@@ -13,6 +13,10 @@ let srcState    = { name: '', icon: '💰', color: '#10B981', expectedAmount: ''
 let offState    = { startDate: '', endDate: '', reason: '' };
 let editCatId   = null;
 let editSrcId   = null;
+let armedDeleteKey = null;
+let armedDeleteTimer = null;
+let modalAlert = { type: '', text: '' };
+let cloudModalState = { tab: 'login', email: '', password: '', loading: false };
 
 /* ---- CONSTANTS ---- */
 const MONTHS = ['','Ocak','Şubat','Mart','Nisan','Mayıs','Haziran',
@@ -128,10 +132,54 @@ function txMeta(tx) {
   return { icon: c?.icon || '💸', name: c?.name || tx.categoryName || 'Gider', color: c?.color || '#EF4444' };
 }
 
+function armOrRunDelete(key, onConfirm, modalRerender = null) {
+  if (armedDeleteKey === key) {
+    clearTimeout(armedDeleteTimer);
+    armedDeleteKey = null;
+    onConfirm();
+    return;
+  }
+  clearTimeout(armedDeleteTimer);
+  armedDeleteKey = key;
+  armedDeleteTimer = setTimeout(() => {
+    armedDeleteKey = null;
+    if (modalRerender) modalRerender();
+    else render();
+  }, 3500);
+  if (modalRerender) modalRerender();
+  else render();
+}
+
+function renderModalAlert() {
+  if (!modalAlert.text) return '';
+  return `<div class="modal-alert ${modalAlert.type || 'error'}">${h(modalAlert.text)}</div>`;
+}
+
+function renderCloudPill() {
+  if (typeof getCloudStatus !== 'function') return '';
+  const st = getCloudStatus();
+  let dotCls = '';
+  let label = 'Bulut: Giriş Yap';
+  if (st.user) {
+    if (st.status === 'syncing') { dotCls = 'syncing'; label = 'Eşitleniyor...'; }
+    else if (st.status === 'offline') { dotCls = 'offline'; label = st.pendingCount ? `Çevrimdışı (${st.pendingCount})` : 'Çevrimdışı'; }
+    else if (st.status === 'error') { dotCls = 'error'; label = 'Senkron Hatası'; }
+    else { dotCls = 'synced'; label = 'Bulut Bağlı'; }
+  }
+  return `
+    <div class="cloud-bar">
+      <button class="cloud-pill" onclick="openCloudModal()">
+        <span class="cloud-dot ${dotCls}"></span>
+        <span>${label}</span>
+      </button>
+    </div>`;
+}
+
 function renderTxItem(tx) {
   const { icon, name, color } = txMeta(tx);
   const sign  = tx.type === 'gelir' ? '+' : '-';
   const cls   = tx.type === 'gelir' ? 'green' : 'red';
+  const armed = armedDeleteKey === `tx:${tx.id}`;
   return `
     <div class="tx-item" onclick="showTxDetail('${h(tx.id)}')">
       <div class="tx-icon" style="background:${color}22;color:${color}">${icon}</div>
@@ -139,8 +187,20 @@ function renderTxItem(tx) {
         <div class="tx-name">${h(name)}</div>
         <div class="tx-meta">${relDate(tx.date)}${tx.note ? ` · ${h(tx.note)}` : ''}</div>
       </div>
-      <div class="tx-amount ${cls}">${sign}${fmt(tx.amount)}</div>
+      <div class="tx-right">
+        <div class="tx-amount ${cls}">${sign}${fmt(tx.amount)}</div>
+        <button class="tx-del-btn ${armed ? 'armed' : ''}"
+                onclick="event.stopPropagation(); handleTxRowDelete('${h(tx.id)}')"
+                aria-label="İşlemi sil">${armed ? 'Sil?' : '🗑️'}</button>
+      </div>
     </div>`;
+}
+
+function handleTxRowDelete(id) {
+  armOrRunDelete(`tx:${id}`, () => {
+    deleteTransaction(id);
+    render();
+  });
 }
 
 /* ============================================================
@@ -154,6 +214,7 @@ function renderDashboard() {
 
   return `
     <div class="view">
+      ${renderCloudPill()}
       <div class="month-selector">
         <button class="month-btn" onclick="prevMonth()">‹</button>
         <div class="month-title">
@@ -398,11 +459,38 @@ function renderBudget() {
   const totalEstimated = cats.reduce((s,c) =>
     s + (c.type === 'hafta_ici' ? (c.amount||0)*wd : (c.amount||0)), 0);
 
+  const st = typeof getCloudStatus === 'function' ? getCloudStatus() : { user: null, status: 'local' };
+
   return `
     <div class="view">
       <div class="view-title">Bütçe Ayarları</div>
 
-      <div class="month-selector compact" style="padding-top:0">
+      <!-- BULUT SENKRONİZASYONU -->
+      <div class="section-header">
+        <span>☁️ PC ↔ Telefon Senkronizasyonu</span>
+        <button class="btn-add-sm" onclick="openCloudModal()">${st.user ? 'Yönet' : 'Giriş Yap'}</button>
+      </div>
+      <div class="card">
+        <div class="budget-item" style="padding:0;border:none;cursor:pointer" onclick="openCloudModal()">
+          <div class="budget-item-left">
+            <div class="budget-item-icon" style="background:var(--accent-bg);color:var(--accent)">☁️</div>
+            <div class="budget-item-info">
+              <div class="budget-item-name">${st.user ? h(st.user.email) : 'Bulut Hesabı Bağlı Değil'}</div>
+              <div class="budget-item-sub">
+                ${st.user
+                  ? (st.status === 'synced' ? '🟢 Eşitlendi · PC ve telefon bağlı'
+                     : st.status === 'syncing' ? '🔄 Senkronize ediliyor...'
+                     : st.status === 'offline' ? `🟠 Çevrimdışı (${st.pendingCount} bekleyen değişiklik)`
+                     : '🔴 Bağlantı hatası — dokun ve kontrol et')
+                  : 'Giriş yap — verilerin PC ve iPhone arasında otomatik eşlensin'}
+              </div>
+            </div>
+          </div>
+          <span style="color:var(--text2);font-size:18px">›</span>
+        </div>
+      </div>
+
+      <div class="month-selector compact" style="padding-top:4px">
         <button class="month-btn" onclick="prevMonth()">‹</button>
         <span>${MONTHS[currentMonth]} ${currentYear}</span>
         <button class="month-btn" onclick="nextMonth()">›</button>
@@ -470,7 +558,8 @@ function renderBudget() {
             </div>
             <div class="budget-item-actions">
               <button class="icon-btn" onclick="openEditSourceModal('${s.id}')">✏️</button>
-              <button class="icon-btn" onclick="confirmDeleteSrc('${s.id}')">🗑️</button>
+              <button class="icon-btn ${armedDeleteKey === 'src:' + s.id ? 'armed' : ''}"
+                      onclick="confirmDeleteSrc('${s.id}')">${armedDeleteKey === 'src:' + s.id ? 'Sil?' : '🗑️'}</button>
             </div>
           </div>
         `).join('')}
@@ -500,7 +589,8 @@ function renderBudget() {
               </div>
               <div class="budget-item-actions">
                 <button class="icon-btn" onclick="openEditCategoryModal('${c.id}')">✏️</button>
-                <button class="icon-btn" onclick="confirmDeleteCat('${c.id}')">🗑️</button>
+                <button class="icon-btn ${armedDeleteKey === 'cat:' + c.id ? 'armed' : ''}"
+                        onclick="confirmDeleteCat('${c.id}')">${armedDeleteKey === 'cat:' + c.id ? 'Sil?' : '🗑️'}</button>
               </div>
             </div>`;
         }).join('')}
@@ -524,6 +614,7 @@ function renderBudget() {
    MODAL: ADD TRANSACTION
    ============================================================ */
 function openAddModal(defaultType = 'gider') {
+  modalAlert = { type: '', text: '' };
   addState = { type: defaultType, categoryId: null, sourceId: null, amount: '', date: todayStr(), note: '' };
   const srcs = getIncomeSources();
   if (defaultType === 'gelir' && srcs.length === 0) addState.sourceId = '__other__';
@@ -605,6 +696,8 @@ function renderAddModal() {
                value="${h(addState.note)}" />
       </div>
 
+      ${renderModalAlert()}
+
       <button class="btn-primary ${isGelir ? 'gelir-btn' : 'gider-btn'}" onclick="saveTransaction()">
         ${isGelir ? '💰 Geliri Kaydet' : '💸 Gideri Kaydet'}
       </button>
@@ -641,8 +734,13 @@ function pickSource(id) {
 }
 
 function saveTransaction() {
+  syncAddFields();
   const amount = parseFloat(document.getElementById('tx-amount')?.value);
-  if (!amount || amount <= 0) { alert('Lütfen geçerli bir tutar girin'); return; }
+  if (!amount || amount <= 0) {
+    modalAlert = { type: 'error', text: 'Lütfen geçerli bir tutar girin.' };
+    updateModal('add-modal', renderAddModal());
+    return;
+  }
 
   const date  = document.getElementById('tx-date')?.value || todayStr();
   const note  = document.getElementById('tx-note')?.value?.trim() || '';
@@ -667,14 +765,13 @@ function saveTransaction() {
 /* ============================================================
    MODAL: TRANSACTION DETAIL
    ============================================================ */
-function showTxDetail(id) {
-  const tx = getTransactions().find(t => t.id === id);
-  if (!tx) return;
+function renderTxDetailModal(tx) {
   const { icon, name, color } = txMeta(tx);
-  const sign = tx.type === 'gelir' ? '+' : '-';
-  const cls  = tx.type === 'gelir' ? 'green' : 'red';
+  const sign  = tx.type === 'gelir' ? '+' : '-';
+  const cls   = tx.type === 'gelir' ? 'green' : 'red';
+  const armed = armedDeleteKey === `modal-tx:${tx.id}`;
 
-  showModal('edit-modal', `
+  return `
     <div class="modal-handle"></div>
     <div class="modal-header">
       <span class="modal-title">İşlem Detayı</span>
@@ -691,17 +788,32 @@ function showTxDetail(id) {
         ${tx.note ? `<div class="info-row"><span>📝 Not</span><strong>${h(tx.note)}</strong></div>` : ''}
         <div class="info-row"><span>🏷️ Tür</span><strong>${tx.type === 'gelir' ? '💰 Gelir' : '💸 Gider'}</strong></div>
       </div>
-      <button class="btn-danger" onclick="deleteTx('${h(tx.id)}')">🗑️ Bu İşlemi Sil</button>
+      <button class="btn-danger ${armed ? 'armed' : ''}" onclick="deleteTx('${h(tx.id)}')">
+        ${armed ? '⚠️ Silmeyi Onayla (Tekrar Bas)' : '🗑️ Bu İşlemi Sil'}
+      </button>
       <button class="btn-secondary" onclick="closeModals()">İptal</button>
-    </div>`);
+    </div>`;
+}
+
+function showTxDetail(id) {
+  const tx = getTransactions().find(t => t.id === id);
+  if (!tx) return;
+  showModal('edit-modal', renderTxDetailModal(tx));
 }
 
 function deleteTx(id) {
-  if (confirm('Bu işlemi silmek istediğinden emin misin?')) {
-    deleteTransaction(id);
-    closeModals();
-    render();
-  }
+  armOrRunDelete(
+    `modal-tx:${id}`,
+    () => {
+      deleteTransaction(id);
+      closeModals();
+      render();
+    },
+    () => {
+      const tx = getTransactions().find(t => t.id === id);
+      if (tx) updateModal('edit-modal', renderTxDetailModal(tx));
+    }
+  );
 }
 
 /* ============================================================
@@ -780,10 +892,11 @@ function renderCatModal() {
             Bu ay: ${fmt(parseFloat(catState.amount)||0)} × ${wd} gün = <strong>${fmt(previewMonthly)}</strong>
           </div>` : ''}
       </div>
+      ${renderModalAlert()}
       <button class="btn-primary" onclick="saveCatModal()">
         ${editCatId ? '✓ Değişiklikleri Kaydet' : '+ Kategori Ekle'}
       </button>
-      ${editCatId ? `<button class="btn-danger" onclick="confirmDeleteCat('${editCatId}')">🗑️ Sil</button>` : ''}
+      ${editCatId ? `<button class="btn-danger ${armedDeleteKey === 'modal-cat:' + editCatId ? 'armed' : ''}" onclick="confirmDeleteCat('${editCatId}', true)">${armedDeleteKey === 'modal-cat:' + editCatId ? '⚠️ Silmeyi Onayla (Tekrar Bas)' : '🗑️ Sil'}</button>` : ''}
       <button class="btn-secondary" onclick="closeModals()">İptal</button>
     </div>`;
 }
@@ -803,9 +916,14 @@ function setCatProp(key, val) {
 }
 
 function saveCatModal() {
+  syncCatFields();
   const name   = document.getElementById('cat-name')?.value?.trim();
   const amount = parseFloat(document.getElementById('cat-amount')?.value) || 0;
-  if (!name) { alert('Kategori adı girin'); return; }
+  if (!name) {
+    modalAlert = { type: 'error', text: 'Kategori adı girin.' };
+    updateModal('edit-modal', renderCatModal());
+    return;
+  }
 
   const data = { name, icon: catState.icon, color: catState.color, type: catState.type, amount };
   if (editCatId) updateCategory(editCatId, data); else addCategory(data);
@@ -814,12 +932,17 @@ function saveCatModal() {
   render();
 }
 
-function confirmDeleteCat(id) {
-  if (confirm('Bu kategoriyi silmek istediğinden emin misin?')) {
-    deleteCategory(id);
-    closeModals();
-    render();
-  }
+function confirmDeleteCat(id, inModal = false) {
+  const key = inModal ? `modal-cat:${id}` : `cat:${id}`;
+  armOrRunDelete(
+    key,
+    () => {
+      deleteCategory(id);
+      if (inModal) closeModals();
+      render();
+    },
+    inModal ? () => updateModal('edit-modal', renderCatModal()) : null
+  );
 }
 
 /* ============================================================
@@ -880,10 +1003,11 @@ function renderSrcModal() {
                placeholder="Ayın kaçında gelir? örn: 10" min="1" max="31"
                value="${h(srcState.expectedDay)}" />
       </div>
+      ${renderModalAlert()}
       <button class="btn-primary gelir-btn" onclick="saveSrcModal()">
         ${editSrcId ? '✓ Değişiklikleri Kaydet' : '+ Kaynak Ekle'}
       </button>
-      ${editSrcId ? `<button class="btn-danger" onclick="confirmDeleteSrc('${editSrcId}')">🗑️ Sil</button>` : ''}
+      ${editSrcId ? `<button class="btn-danger ${armedDeleteKey === 'modal-src:' + editSrcId ? 'armed' : ''}" onclick="confirmDeleteSrc('${editSrcId}', true)">${armedDeleteKey === 'modal-src:' + editSrcId ? '⚠️ Silmeyi Onayla (Tekrar Bas)' : '🗑️ Sil'}</button>` : ''}
       <button class="btn-secondary" onclick="closeModals()">İptal</button>
     </div>`;
 }
@@ -904,10 +1028,15 @@ function setSrcProp(key, val) {
 }
 
 function saveSrcModal() {
+  syncSrcFields();
   const name   = document.getElementById('src-name')?.value?.trim();
   const amount = parseFloat(document.getElementById('src-amount')?.value) || 0;
   const day    = parseInt(document.getElementById('src-day')?.value) || null;
-  if (!name) { alert('Kaynak adı girin'); return; }
+  if (!name) {
+    modalAlert = { type: 'error', text: 'Kaynak adı girin.' };
+    updateModal('edit-modal', renderSrcModal());
+    return;
+  }
 
   const data = { name, icon: srcState.icon, color: srcState.color, expectedAmount: amount, expectedDay: day };
   if (editSrcId) updateIncomeSource(editSrcId, data); else addIncomeSource(data);
@@ -916,12 +1045,17 @@ function saveSrcModal() {
   render();
 }
 
-function confirmDeleteSrc(id) {
-  if (confirm('Bu gelir kaynağını silmek istediğinden emin misin?')) {
-    deleteIncomeSource(id);
-    closeModals();
-    render();
-  }
+function confirmDeleteSrc(id, inModal = false) {
+  const key = inModal ? `modal-src:${id}` : `src:${id}`;
+  armOrRunDelete(
+    key,
+    () => {
+      deleteIncomeSource(id);
+      if (inModal) closeModals();
+      render();
+    },
+    inModal ? () => updateModal('edit-modal', renderSrcModal()) : null
+  );
 }
 
 /* ============================================================
@@ -1003,6 +1137,7 @@ function renderWeekdayModal() {
                value="${h(offState.reason)}" />
       </div>
 
+      ${renderModalAlert()}
       <button class="btn-primary" onclick="saveOffDay()">📅 İzin / Tatil Ekle</button>
 
       ${details.monthOffDays.length > 0 ? `
@@ -1051,7 +1186,12 @@ function pickOffReason(reason) {
 
 function saveOffDay() {
   syncOffFields();
-  if (!offState.startDate) { alert('Başlangıç tarihi seçin'); return; }
+  if (!offState.startDate) {
+    modalAlert = { type: 'error', text: 'Başlangıç tarihi seçin.' };
+    updateModal('edit-modal', renderWeekdayModal());
+    return;
+  }
+  modalAlert = { type: '', text: '' };
   addOffDay({
     startDate: offState.startDate,
     endDate: offState.endDate || offState.startDate,
@@ -1074,6 +1214,190 @@ function adjustMonthDays(delta, keepModal = false) {
   setMonthAdjustment(currentYear, currentMonth, cur + delta);
   if (keepModal) updateModal('edit-modal', renderWeekdayModal());
   render();
+}
+
+/* ============================================================
+   MODAL: CLOUD SYNC & AUTH
+   ============================================================ */
+function openCloudModal() {
+  modalAlert = { type: '', text: '' };
+  cloudModalState.loading = false;
+  showModal('edit-modal', renderCloudModal());
+}
+
+function renderCloudModal() {
+  const st = typeof getCloudStatus === 'function' ? getCloudStatus() : { available: false, user: null };
+
+  if (st.user) {
+    const armedOut = armedDeleteKey === 'cloud-signout';
+    const syncText = st.lastSyncAt
+      ? new Date(st.lastSyncAt).toLocaleString('tr-TR', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+      : 'Henüz yok';
+
+    return `
+      <div class="modal-handle"></div>
+      <div class="modal-header">
+        <span class="modal-title">☁️ Bulut Senkronizasyonu</span>
+        <button class="modal-close" onclick="closeModals()">✕</button>
+      </div>
+      <div class="modal-body">
+        ${renderModalAlert()}
+        <div class="card" style="margin-bottom:16px">
+          <div class="info-row"><span>👤 Hesap</span><strong>${h(st.user.email)}</strong></div>
+          <div class="info-row">
+            <span>📡 Durum</span>
+            <strong>${st.status === 'synced' ? '🟢 Bağlı' : st.status === 'syncing' ? '🔄 Eşitleniyor' : st.status === 'offline' ? '🟠 Çevrimdışı' : '🔴 Hata'}</strong>
+          </div>
+          <div class="info-row"><span>🕒 Son eşitleme</span><strong>${syncText}</strong></div>
+          ${st.pendingCount > 0 ? `<div class="info-row"><span>⏳ Bekleyen işlem</span><strong>${st.pendingCount}</strong></div>` : ''}
+          ${st.lastError ? `<div class="info-row"><span>⚠️ Detay</span><strong class="red">${h(st.lastError)}</strong></div>` : ''}
+        </div>
+
+        <button class="btn-primary" onclick="doCloudSyncNow()" ${cloudModalState.loading ? 'disabled' : ''}>
+          ${cloudModalState.loading ? 'Eşitleniyor...' : '🔄 Şimdi Eşitle'}
+        </button>
+        <button class="btn-secondary" onclick="doCloudPushNow()" ${cloudModalState.loading ? 'disabled' : ''}>
+          📤 Bu Cihazdaki Veriyi Buluta Yaz
+        </button>
+        <button class="btn-danger ${armedOut ? 'armed' : ''}" onclick="doCloudSignOut()">
+          ${armedOut ? '⚠️ Çıkışı Onayla (Yerel önbellek temizlenir)' : '🚪 Çıkış Yap'}
+        </button>
+        <button class="btn-secondary" onclick="closeModals()">Kapat</button>
+      </div>`;
+  }
+
+  const isLogin = cloudModalState.tab === 'login';
+  return `
+    <div class="modal-handle"></div>
+    <div class="modal-header">
+      <span class="modal-title">☁️ PC ↔ Telefon Bağla</span>
+      <button class="modal-close" onclick="closeModals()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="type-toggle">
+        <button class="type-toggle-btn ${isLogin ? 'active gelir' : ''}" onclick="switchCloudTab('login')">Giriş Yap</button>
+        <button class="type-toggle-btn ${!isLogin ? 'active gelir' : ''}" onclick="switchCloudTab('signup')">Kayıt Ol</button>
+      </div>
+
+      <p class="helper-text" style="margin:-6px 0 14px;line-height:1.5">
+        PC ve iPhone'da aynı hesapla giriş yaptığında tüm gelir, gider, kategori ve izin tarihlerin otomatik eşitlenir.
+      </p>
+
+      ${renderModalAlert()}
+
+      <div class="form-group">
+        <label class="form-label">E-posta</label>
+        <input type="email" id="cloud-email" class="form-input" placeholder="ornek@mail.com"
+               autocomplete="email" value="${h(cloudModalState.email)}" />
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Şifre</label>
+        <input type="password" id="cloud-pass" class="form-input" placeholder="En az 6 karakter"
+               autocomplete="${isLogin ? 'current-password' : 'new-password'}"
+               value="${h(cloudModalState.password)}" />
+      </div>
+
+      <button class="btn-primary" onclick="submitCloudAuth()" ${cloudModalState.loading ? 'disabled' : ''}>
+        ${cloudModalState.loading ? 'Lütfen bekle...' : (isLogin ? '🔓 Giriş Yap ve Eşitle' : '✨ Hesap Oluştur')}
+      </button>
+      <button class="btn-secondary" onclick="closeModals()">Şimdilik Yerel Devam Et</button>
+    </div>`;
+}
+
+function syncCloudFields() {
+  cloudModalState.email    = document.getElementById('cloud-email')?.value ?? cloudModalState.email;
+  cloudModalState.password = document.getElementById('cloud-pass')?.value  ?? cloudModalState.password;
+}
+
+function switchCloudTab(tab) {
+  syncCloudFields();
+  modalAlert = { type: '', text: '' };
+  cloudModalState.tab = tab;
+  updateModal('edit-modal', renderCloudModal());
+}
+
+async function submitCloudAuth() {
+  syncCloudFields();
+  const email = cloudModalState.email.trim();
+  const pass  = cloudModalState.password;
+
+  if (!email || !email.includes('@')) {
+    modalAlert = { type: 'error', text: 'Geçerli bir e-posta adresi girin.' };
+    updateModal('edit-modal', renderCloudModal());
+    return;
+  }
+  if (!pass || pass.length < 6) {
+    modalAlert = { type: 'error', text: 'Şifre en az 6 karakter olmalı.' };
+    updateModal('edit-modal', renderCloudModal());
+    return;
+  }
+
+  cloudModalState.loading = true;
+  modalAlert = { type: '', text: '' };
+  updateModal('edit-modal', renderCloudModal());
+
+  const res = cloudModalState.tab === 'login'
+    ? await cloudSignIn(email, pass)
+    : await cloudSignUp(email, pass);
+
+  cloudModalState.loading = false;
+
+  if (res.error) {
+    modalAlert = { type: 'error', text: res.error };
+    updateModal('edit-modal', renderCloudModal());
+    return;
+  }
+
+  if (res.needsConfirmation) {
+    cloudModalState.tab = 'login';
+    modalAlert = {
+      type: 'success',
+      text: 'Kayıt oluşturuldu! E-postana gelen onay bağlantısına tıkladıktan sonra Giriş Yap butonuna bas.'
+    };
+    updateModal('edit-modal', renderCloudModal());
+    return;
+  }
+
+  cloudModalState.password = '';
+  closeModals();
+  render();
+}
+
+async function doCloudSyncNow() {
+  cloudModalState.loading = true;
+  updateModal('edit-modal', renderCloudModal());
+  await syncWithCloud();
+  cloudModalState.loading = false;
+  modalAlert = { type: 'success', text: 'Senkronizasyon tamamlandı.' };
+  if (!document.getElementById('edit-modal').classList.contains('hidden')) {
+    updateModal('edit-modal', renderCloudModal());
+  }
+  render();
+}
+
+async function doCloudPushNow() {
+  cloudModalState.loading = true;
+  updateModal('edit-modal', renderCloudModal());
+  await cloudPushLocalNow();
+  cloudModalState.loading = false;
+  modalAlert = { type: 'success', text: 'Bu cihazdaki veriler buluta aktarıldı.' };
+  if (!document.getElementById('edit-modal').classList.contains('hidden')) {
+    updateModal('edit-modal', renderCloudModal());
+  }
+  render();
+}
+
+function doCloudSignOut() {
+  armOrRunDelete(
+    'cloud-signout',
+    async () => {
+      await cloudSignOut();
+      closeModals();
+      render();
+    },
+    () => updateModal('edit-modal', renderCloudModal())
+  );
 }
 
 /* ============================================================
@@ -1100,6 +1424,7 @@ function closeModals() {
   });
   editCatId = null;
   editSrcId = null;
+  modalAlert = { type: '', text: '' };
 }
 
 /* ============================================================
@@ -1115,6 +1440,13 @@ function init() {
   }
 
   navigate('dashboard');
+
+  if (typeof initCloudSync === 'function') {
+    initCloudSync(() => {
+      const overlayHidden = document.getElementById('overlay')?.classList.contains('hidden');
+      if (overlayHidden) render();
+    });
+  }
 }
 
 document.addEventListener('DOMContentLoaded', init);

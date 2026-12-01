@@ -1,6 +1,7 @@
 # Current State
 
-- Active task: Weekday adjustment / leave-holiday date tracking, iOS mobile polish, PNG icons, and GitHub Pages preparation.
-- App runs client-side as a standalone PWA (`index.html`, `style.css`, `db.js`, `app.js`, `manifest.json`, `sw.js`).
-- Core engine calculates monthly `hafta_ici` expenses dynamically using `effectiveWeekdays = max(0, baseWeekdays - offWeekdaysCount + manualAdjustment)`.
-- Remaining deployment step: Connect a GitHub remote repository and push `master`/`main` so GitHub Pages can serve HTTPS for iPhone Safari installation.
+- Active task: Supabase cloud sync (Auth + RLS + Realtime) and PC/mobile deletion UX fix deployed to GitHub Pages.
+- Supabase project: `tsuxdtxperpzeyadparz` (`butce-takip`, region `eu-central-1`, org `pmeaueeippvnkcqcuafh`), URL `https://tsuxdtxperpzeyadparz.supabase.co`.
+- Tables (`public` schema, RLS enabled with `TO authenticated` and `(select auth.uid()) = user_id`, `anon` revoked, Realtime enabled): `categories`, `income_sources`, `transactions`, `off_days`, `month_adjustments`.
+- Deletion UX: Removed native `confirm()`/`alert()` dialogs; added inline 2-tap delete (`🗑️` -> `Sil?`) on transaction rows, budget items, and detail modals.
+- Live hosting: GitHub Pages (`https://github.com/yunusemrebaysal/butce-takip`, `main` branch).

@@ -1,4 +1,4 @@
-const CACHE = 'butce-v2';
+const CACHE = 'butce-v3';
 const FILES = [
   './',
   './index.html',
