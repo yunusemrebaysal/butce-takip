@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bütçe">
+  <meta name="theme-color" content="#0A0A0F">
+  <meta name="description" content="Kişisel gelir ve gider takip uygulaması">
+  <title>Bütçe Takip</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <nav id="bottom-nav">
+    <button class="nav-btn active" data-view="dashboard" onclick="navigate('dashboard')">
+      <span class="nav-icon">🏠</span>
+      <span class="nav-label">Ana Sayfa</span>
+    </button>
+    <button class="nav-btn" data-view="transactions" onclick="navigate('transactions')">
+      <span class="nav-icon">📋</span>
+      <span class="nav-label">İşlemler</span>
+    </button>
+    <button class="nav-btn-add" onclick="openAddModal('gider')" aria-label="İşlem Ekle">
+      <span>+</span>
+    </button>
+    <button class="nav-btn" data-view="stats" onclick="navigate('stats')">
+      <span class="nav-icon">📊</span>
+      <span class="nav-label">İstatistik</span>
+    </button>
+    <button class="nav-btn" data-view="budget" onclick="navigate('budget')">
+      <span class="nav-icon">⚙️</span>
+      <span class="nav-label">Bütçe</span>
+    </button>
+  </nav>
+
+  <!-- Add Transaction Modal -->
+  <div id="add-modal" class="modal hidden"></div>
+
+  <!-- Secondary Modal (detail, edit category, edit source) -->
+  <div id="edit-modal" class="modal hidden"></div>
+
+  <!-- Overlay -->
+  <div id="overlay" class="overlay hidden" onclick="closeModals()"></div>
+
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
